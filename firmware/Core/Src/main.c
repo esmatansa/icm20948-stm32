@@ -31,16 +31,30 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+
 #define I2C_ADDR_FIRST       0x08U
 #define I2C_ADDR_LAST        0x77U
 #define I2C_SCAN_TRIALS      2U
 #define I2C_SCAN_TIMEOUT_MS  10U
 #define I2C_MAX_FOUND        8U
 
+
 #define ICM20948_ADDR            (0x69U << 1)   /* 0xD2, form that HAL expects */
 #define ICM20948_REG_WHO_AM_I    0x00U
 #define ICM20948_WHO_AM_I_VALUE  0xEAU
 #define ICM20948_TIMEOUT_MS      100U
+
+
+#define ICM20948_REG_PWR_MGMT_1  0x06U
+#define ICM20948_SLEEP_BIT       (1U << 6)   /* 0100 0000 */
+#define ICM20948_WAKE_DELAY_MS   50U         /* gyro needs about 35 ms to start */
+
+#define ICM20948_REG_ACCEL_XOUT_H  0x2DU
+#define ICM20948_ACCEL_BYTES       6U
+#define ICM20948_READ_PERIOD_MS    100U
+
+#define ICM20948_ACCEL_LSB_PER_G  16384.0f   /* sensitivity at +-2 g */
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -52,11 +66,27 @@
 I2C_HandleTypeDef hi2c1;
 
 /* USER CODE BEGIN PV */
+
 volatile uint8_t found_addr[I2C_MAX_FOUND];   /* addresses that answered */
 volatile uint8_t found_count = 0;             /* how many answered */
 
 uint8_t who_am_i = 0;                       /* the byte we read */
 HAL_StatusTypeDef icm_status = HAL_ERROR;   /* did the read succeed? */
+
+uint8_t pwr_before = 0;   /* register value before waking */
+uint8_t pwr_new = 0;      /* value we will write */
+uint8_t pwr_after = 0;    /* read back to verify */
+
+uint8_t accel_bytes[ICM20948_ACCEL_BYTES];   /* XH XL YH YL ZH ZL */
+int16_t accel_x_raw = 0;
+int16_t accel_y_raw = 0;
+int16_t accel_z_raw = 0;
+
+float accel_x_g = 0.0f;
+float accel_y_g = 0.0f;
+float accel_z_g = 0.0f;
+
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -131,6 +161,24 @@ int main(void)
   {
     HAL_GPIO_WritePin(led3_GPIO_Port, led3_Pin, GPIO_PIN_SET);   /* red: problem */
   }
+
+
+  icm_status = HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_PWR_MGMT_1,
+                                I2C_MEMADD_SIZE_8BIT, &pwr_before, 1, ICM20948_TIMEOUT_MS);
+  if (icm_status == HAL_OK)
+  {
+    pwr_new = pwr_before;
+    pwr_new &= ~ICM20948_SLEEP_BIT;   /* clear the sleep bit in pwr_new */
+    icm_status = HAL_I2C_Mem_Write(&hi2c1, ICM20948_ADDR, ICM20948_REG_PWR_MGMT_1,
+                                   I2C_MEMADD_SIZE_8BIT, &pwr_new, 1, ICM20948_TIMEOUT_MS);
+  }
+  if (icm_status == HAL_OK)
+  {
+    HAL_Delay(ICM20948_WAKE_DELAY_MS);
+    icm_status = HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_PWR_MGMT_1,
+                                  I2C_MEMADD_SIZE_8BIT, &pwr_after, 1, ICM20948_TIMEOUT_MS);
+  }
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -140,8 +188,19 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    icm_status = HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_ACCEL_XOUT_H,
+                                  I2C_MEMADD_SIZE_8BIT, accel_bytes, ICM20948_ACCEL_BYTES, ICM20948_TIMEOUT_MS);
+    if (icm_status == HAL_OK)
+    {
+      accel_x_raw = (int16_t)((accel_bytes[0] << 8) | accel_bytes[1]);
+      accel_y_raw = (int16_t)((accel_bytes[2] << 8) | accel_bytes[3]);
+      accel_z_raw = (int16_t)((accel_bytes[4] << 8) | accel_bytes[5]);
 
-
+      accel_x_g = accel_x_raw / ICM20948_ACCEL_LSB_PER_G;
+      accel_y_g = accel_y_raw / ICM20948_ACCEL_LSB_PER_G;
+      accel_z_g = accel_z_raw / ICM20948_ACCEL_LSB_PER_G;
+    }
+    HAL_Delay(ICM20948_READ_PERIOD_MS);   /* 10 reads per second */
   }
   /* USER CODE END 3 */
 }
