@@ -23,7 +23,9 @@ Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 
 | Adafruit ICM-20948 breakout | 3-5 V supply and logic, onboard level shifting and 10 kΩ I2C pull-ups |
 | 4 female-female jumper wires | |
 
-<img src="docs/images/sensor-front.png" width="340" alt="Front of the ICM-20948 breakout with pin labels"> <img src="docs/images/sensor-back.png" width="318" alt="Back of the ICM-20948 breakout">
+<img src="docs/images/sensor.webp" width="420" alt="Adafruit ICM-20948 breakout with pin labels and X/Y axis arrows">
+
+*Product photo of the Adafruit ICM-20948 breakout.*
 
 ## Wiring
 
