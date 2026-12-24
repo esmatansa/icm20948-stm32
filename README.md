@@ -2,7 +2,7 @@
 
 Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 over I2C, using the STM32 HAL and no ready-made sensor library. The goal is to go from the first I2C contact to calibrated values and document every step.
 
-**Status:** the accelerometer is read 10 times per second and converted to g. The gyroscope is next, and no calibration is applied yet.
+**Status:** the accelerometer and gyroscope are read 10 times per second. The gyroscope is calibrated at startup. The accelerometer is not calibrated yet.
 
 ## Progress
 
@@ -12,8 +12,9 @@ Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 
 - [x] `WHO_AM_I` check: returns `0xEA`
 - [x] Wake the sensor
 - [x] Read the accelerometer and convert it to g
-- [ ] Read the gyroscope and convert it to degrees per second
-- [ ] Calibration and offsets, with before and after measurements
+- [x] Read the gyroscope and convert it to degrees per second
+- [x] Gyroscope offset calibration
+- [ ] Accelerometer calibration
 - [ ] Magnetometer
 
 ## Hardware
@@ -48,6 +49,7 @@ SDA  --------  PB9
 2. In STM32CubeIDE (made with 1.19.0): **File > Import > Existing Projects into Workspace**, then select the `firmware` folder. Leave **Copy projects into workspace** unchecked.
 3. Build and start a debug session.
 4. The green LED (PD12) turns on if the sensor is identified. The red LED (PD14) turns on if it is not.
+5. Keep the board still while the orange LED (PD13) is on, about 2 seconds. The gyroscope is being calibrated.
 
 ## Results
 
@@ -77,6 +79,26 @@ The sensor starts in sleep mode, so the firmware clears the `SLEEP` bit in `PWR_
 | Z | -16740 | -1.022 | The board is lying upside down |
 
 An axis reads +1 g when its arrow points up, 0 when it is horizontal and -1 g when it points down. The debugger samples each variable at a slightly different moment, so a raw value and its converted value can differ slightly.
+
+### Gyroscope calibration
+
+A gyroscope should read 0 when the board is not moving, but it shows a small constant error, the offset. At startup the firmware averages 500 readings while the board is still and subtracts that average from every later reading:
+
+```c
+gyro_y_dps = gyro_y_raw / ICM20948_GYRO_LSB_PER_DPS - gyro_y_offset;
+```
+
+Average readings with the board still:
+
+| Axis | Before (`offset`) | After (`avg`, 50 readings) |
+|---|---|---|
+| X | 0.59 dps | 0.08 dps |
+| Y | 1.19 dps | 0.02 dps |
+| Z | 0.40 dps | 0.02 dps |
+
+![Debugger showing the three gyroscope offsets and the averages after calibration](docs/images/gyro-calibration.png)
+
+These offsets belong to one sensor on one day. They change with temperature and from sensor to sensor, so the firmware measures them again at every startup.
 
 ## References
 
