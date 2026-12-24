@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <math.h>   /* fabsf, sqrtf */
+#include <math.h>   /* fabsf, sqrtf, atan2f */
 
 /* USER CODE END Includes */
 
@@ -70,6 +70,8 @@
 #define ACCEL_CAL_MAX_TILT_G 0.15f   /* the two horizontal axes must stay below this */
 #define ACCEL_SIDE_COUNT     6U
 #define ACCEL_SIDES_ALL      0x3FU   /* 0011 1111: all six sides measured */
+
+#define RAD_TO_DEG           57.29578f   /* 180 / pi */
 
 /* USER CODE END PD */
 
@@ -133,6 +135,9 @@ float accel_x_scale = 0.9975f;     /* 1.0 means no correction */
 float accel_y_scale = 0.9997f;
 float accel_z_scale = 1.0095f;
 float accel_total_g = 0.0f;    /* should be 1.0 when still, in any position */
+
+float accel_roll_deg = 0.0f;    /* rotation around the x axis, -180 to +180 */
+float accel_pitch_deg = 0.0f;   /* x axis up or down, -90 to +90 */
 
 /* USER CODE END PV */
 
@@ -344,6 +349,10 @@ int main(void)
       accel_y_g = (accel_y_raw / ICM20948_ACCEL_LSB_PER_G - accel_y_offset) / accel_y_scale;
       accel_z_g = (accel_z_raw / ICM20948_ACCEL_LSB_PER_G - accel_z_offset) / accel_z_scale;
       accel_total_g = sqrtf(accel_x_g * accel_x_g + accel_y_g * accel_y_g + accel_z_g * accel_z_g);
+
+      /* Tilt from the direction of gravity, valid only when the board is not accelerating */
+      accel_roll_deg = atan2f(accel_y_g, accel_z_g) * RAD_TO_DEG;
+      accel_pitch_deg = atan2f(-accel_x_g, sqrtf(accel_y_g * accel_y_g + accel_z_g * accel_z_g)) * RAD_TO_DEG;
     }
 
     icm_status = HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_GYRO_XOUT_H,
