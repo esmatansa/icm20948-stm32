@@ -21,6 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <math.h>   /* fabsf, sqrtf */
 
 /* USER CODE END Includes */
 
@@ -62,6 +63,13 @@
 #define GYRO_CAL_SAMPLES   500U
 #define GYRO_CAL_DELAY_MS  2U
 #define GYRO_CHECK_SAMPLES 50U   /* about 5 s at 10 reads per second */
+
+#define ACCEL_CAL_SAMPLES    200U
+#define ACCEL_CAL_DELAY_MS   5U
+#define ACCEL_CAL_SETTLE_MS  500U    /* wait until the button press stops shaking the board */
+#define ACCEL_CAL_MAX_TILT_G 0.15f   /* the two horizontal axes must stay below this */
+#define ACCEL_SIDE_COUNT     6U
+#define ACCEL_SIDES_ALL      0x3FU   /* 0011 1111: all six sides measured */
 
 /* USER CODE END PD */
 
@@ -116,6 +124,16 @@ float gyro_y_avg = 0.0f;
 float gyro_z_avg = 0.0f;
 uint16_t check_count = 0;
 
+float accel_side_g[ACCEL_SIDE_COUNT] = {0.0f};   /* averages: +X -X +Y -Y +Z -Z */
+uint8_t accel_sides_done = 0;                    /* one bit for each measured side */
+float accel_x_offset = -0.0178f;   /* in g, from the six-side calibration of this sensor */
+float accel_y_offset = -0.0275f;
+float accel_z_offset = -0.0334f;
+float accel_x_scale = 0.9975f;     /* 1.0 means no correction */
+float accel_y_scale = 0.9997f;
+float accel_z_scale = 1.0095f;
+float accel_total_g = 0.0f;    /* should be 1.0 when still, in any position */
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -128,6 +146,72 @@ static void MX_I2C1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* Measures the side that faces up now. After six sides, computes offset and scale. */
+static void accel_measure_side(void)
+{
+  int32_t sum[3] = {0, 0, 0};
+  float avg[3];
+  uint16_t count = 0;
+
+  HAL_GPIO_WritePin(led3_GPIO_Port, led3_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(led4_GPIO_Port, led4_Pin, GPIO_PIN_SET);     /* blue: measuring */
+  HAL_Delay(ACCEL_CAL_SETTLE_MS);
+
+  for (uint16_t i = 0; i < ACCEL_CAL_SAMPLES; i++)
+  {
+    if (HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_ACCEL_XOUT_H,
+                         I2C_MEMADD_SIZE_8BIT, accel_bytes, ICM20948_ACCEL_BYTES, ICM20948_TIMEOUT_MS) == HAL_OK)
+    {
+      sum[0] += (int16_t)((accel_bytes[0] << 8) | accel_bytes[1]);
+      sum[1] += (int16_t)((accel_bytes[2] << 8) | accel_bytes[3]);
+      sum[2] += (int16_t)((accel_bytes[4] << 8) | accel_bytes[5]);
+      count++;
+    }
+    HAL_Delay(ACCEL_CAL_DELAY_MS);
+  }
+  HAL_GPIO_WritePin(led4_GPIO_Port, led4_Pin, GPIO_PIN_RESET);
+
+  if (count == 0)
+  {
+    HAL_GPIO_WritePin(led3_GPIO_Port, led3_Pin, GPIO_PIN_SET);   /* red: no data */
+    return;
+  }
+  for (uint8_t i = 0; i < 3; i++)
+  {
+    avg[i] = ((float)sum[i] / count) / ICM20948_ACCEL_LSB_PER_G;
+  }
+
+  /* The vertical axis is the one with the largest reading */
+  uint8_t axis = 0;
+  if (fabsf(avg[1]) > fabsf(avg[axis])) { axis = 1; }
+  if (fabsf(avg[2]) > fabsf(avg[axis])) { axis = 2; }
+
+  if (fabsf(avg[(axis + 1) % 3]) > ACCEL_CAL_MAX_TILT_G ||
+      fabsf(avg[(axis + 2) % 3]) > ACCEL_CAL_MAX_TILT_G)
+  {
+    HAL_GPIO_WritePin(led3_GPIO_Port, led3_Pin, GPIO_PIN_SET);   /* red: too tilted, try again */
+    return;
+  }
+
+  uint8_t side = axis * 2;        /* +X = 0, +Y = 2, +Z = 4 */
+  if (avg[axis] < 0.0f)
+  {
+    side++;                       /* -X = 1, -Y = 3, -Z = 5 */
+  }
+  accel_side_g[side] = avg[axis];
+  accel_sides_done |= (1U << side);
+
+  if (accel_sides_done == ACCEL_SIDES_ALL)
+  {
+    accel_x_offset = (accel_side_g[0] + accel_side_g[1]) / 2.0f;
+    accel_y_offset = (accel_side_g[2] + accel_side_g[3]) / 2.0f;
+    accel_z_offset = (accel_side_g[4] + accel_side_g[5]) / 2.0f;
+    accel_x_scale = (accel_side_g[0] - accel_side_g[1]) / 2.0f;
+    accel_y_scale = (accel_side_g[2] - accel_side_g[3]) / 2.0f;
+    accel_z_scale = (accel_side_g[4] - accel_side_g[5]) / 2.0f;
+    HAL_GPIO_WritePin(led4_GPIO_Port, led4_Pin, GPIO_PIN_SET);   /* blue stays on: finished */
+  }
+}
 
 /* USER CODE END 0 */
 
@@ -243,6 +327,11 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    if (HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin) == GPIO_PIN_SET)   /* blue button pressed */
+    {
+      accel_measure_side();
+    }
+
     icm_status = HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_ACCEL_XOUT_H,
                                   I2C_MEMADD_SIZE_8BIT, accel_bytes, ICM20948_ACCEL_BYTES, ICM20948_TIMEOUT_MS);
     if (icm_status == HAL_OK)
@@ -251,9 +340,10 @@ int main(void)
       accel_y_raw = (int16_t)((accel_bytes[2] << 8) | accel_bytes[3]);
       accel_z_raw = (int16_t)((accel_bytes[4] << 8) | accel_bytes[5]);
 
-      accel_x_g = accel_x_raw / ICM20948_ACCEL_LSB_PER_G;
-      accel_y_g = accel_y_raw / ICM20948_ACCEL_LSB_PER_G;
-      accel_z_g = accel_z_raw / ICM20948_ACCEL_LSB_PER_G;
+      accel_x_g = (accel_x_raw / ICM20948_ACCEL_LSB_PER_G - accel_x_offset) / accel_x_scale;
+      accel_y_g = (accel_y_raw / ICM20948_ACCEL_LSB_PER_G - accel_y_offset) / accel_y_scale;
+      accel_z_g = (accel_z_raw / ICM20948_ACCEL_LSB_PER_G - accel_z_offset) / accel_z_scale;
+      accel_total_g = sqrtf(accel_x_g * accel_x_g + accel_y_g * accel_y_g + accel_z_g * accel_z_g);
     }
 
     icm_status = HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_GYRO_XOUT_H,
