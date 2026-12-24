@@ -2,7 +2,7 @@
 
 Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 over I2C, using the STM32 HAL and no ready-made sensor library. The goal is to go from the first I2C contact to calibrated values and document every step.
 
-**Status:** the sensor is found on the bus and its identity is verified. Measurements are not read yet.
+**Status:** the accelerometer is read 10 times per second and converted to g. The gyroscope is next, and no calibration is applied yet.
 
 ## Progress
 
@@ -10,8 +10,9 @@ Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 
 - [x] I2C1 at 100 kHz
 - [x] I2C bus scan: sensor found at `0x69`
 - [x] `WHO_AM_I` check: returns `0xEA`
-- [ ] Wake the sensor and read raw accelerometer and gyroscope data
-- [ ] Convert raw data to g and degrees per second
+- [x] Wake the sensor
+- [x] Read the accelerometer and convert it to g
+- [ ] Read the gyroscope and convert it to degrees per second
 - [ ] Calibration and offsets, with before and after measurements
 - [ ] Magnetometer
 
@@ -49,7 +50,9 @@ Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 
 3. Build and start a debug session.
 4. The green LED (PD12) turns on if the sensor is identified. The red LED (PD14) turns on if it is not.
 
-## Result
+## Results
+
+### Finding the sensor
 
 At startup the firmware tries every address from `0x08` to `0x77`, then reads the `WHO_AM_I` register.
 
@@ -61,6 +64,20 @@ At startup the firmware tries every address from `0x08` to `0x77`, then reads th
 | `found_addr[0]` | 105 = `0x69` | Its 7-bit I2C address |
 | `icm_status` | `HAL_OK` | The read succeeded |
 | `who_am_i` | 234 = `0xEA` | Matches the ICM-20948 identity value |
+
+### Acceleration
+
+The sensor starts in sleep mode, so the firmware clears the `SLEEP` bit in `PWR_MGMT_1` first. It then reads six bytes starting at `ACCEL_XOUT_H` and combines them into three signed 16-bit values. At the default range of ±2 g, 16384 counts equal 1 g.
+
+![Debugger showing raw and converted acceleration on three axes](docs/images/accel-result.png)
+
+| Axis | Raw | In g | Meaning |
+|---|---|---|---|
+| X | 3364 | 0.205 | The board is tilted by about 11° |
+| Y | -136 | about 0 | Horizontal |
+| Z | -16740 | -1.022 | The board is lying upside down |
+
+An axis reads +1 g when its arrow points up, 0 when it is horizontal and -1 g when it points down. The debugger samples each variable at a slightly different moment, so a raw value and its converted value can differ slightly.
 
 ## References
 
