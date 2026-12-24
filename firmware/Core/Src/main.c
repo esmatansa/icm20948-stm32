@@ -55,6 +55,14 @@
 
 #define ICM20948_ACCEL_LSB_PER_G  16384.0f   /* sensitivity at +-2 g */
 
+#define ICM20948_REG_GYRO_XOUT_H   0x33U
+#define ICM20948_GYRO_BYTES        6U
+#define ICM20948_GYRO_LSB_PER_DPS  131.0f   /* sensitivity at +-250 dps */
+
+#define GYRO_CAL_SAMPLES   500U
+#define GYRO_CAL_DELAY_MS  2U
+#define GYRO_CHECK_SAMPLES 50U   /* about 5 s at 10 reads per second */
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -86,6 +94,27 @@ float accel_x_g = 0.0f;
 float accel_y_g = 0.0f;
 float accel_z_g = 0.0f;
 
+
+uint8_t gyro_bytes[ICM20948_GYRO_BYTES];   /* XH XL YH YL ZH ZL */
+int16_t gyro_x_raw = 0;
+int16_t gyro_y_raw = 0;
+int16_t gyro_z_raw = 0;
+float gyro_x_dps = 0.0f;
+float gyro_y_dps = 0.0f;
+float gyro_z_dps = 0.0f;
+
+float gyro_x_offset = 0.0f;   /* in dps */
+float gyro_y_offset = 0.0f;
+float gyro_z_offset = 0.0f;
+uint16_t cal_count = 0;       /* successful samples */
+
+float gyro_x_sum = 0.0f;      /* running totals for the check */
+float gyro_y_sum = 0.0f;
+float gyro_z_sum = 0.0f;
+float gyro_x_avg = 0.0f;      /* should be close to 0 when still */
+float gyro_y_avg = 0.0f;
+float gyro_z_avg = 0.0f;
+uint16_t check_count = 0;
 
 /* USER CODE END PV */
 
@@ -179,6 +208,32 @@ int main(void)
                                   I2C_MEMADD_SIZE_8BIT, &pwr_after, 1, ICM20948_TIMEOUT_MS);
   }
 
+  /* Gyro calibration: average the readings while the board is still */
+  int32_t sum_x = 0;
+  int32_t sum_y = 0;
+  int32_t sum_z = 0;
+
+  HAL_GPIO_WritePin(led2_GPIO_Port, led2_Pin, GPIO_PIN_SET);     /* orange: do not move */
+  for (uint16_t i = 0; i < GYRO_CAL_SAMPLES; i++)
+  {
+    if (HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_GYRO_XOUT_H,
+                         I2C_MEMADD_SIZE_8BIT, gyro_bytes, ICM20948_GYRO_BYTES, ICM20948_TIMEOUT_MS) == HAL_OK)
+    {
+      sum_x += (int16_t)((gyro_bytes[0] << 8) | gyro_bytes[1]);
+      sum_y += (int16_t)((gyro_bytes[2] << 8) | gyro_bytes[3]);
+      sum_z += (int16_t)((gyro_bytes[4] << 8) | gyro_bytes[5]);
+      cal_count++;
+    }
+    HAL_Delay(GYRO_CAL_DELAY_MS);
+  }
+  if (cal_count > 0)   /* never divide by zero */
+  {
+    gyro_x_offset = ((float)sum_x / cal_count) / ICM20948_GYRO_LSB_PER_DPS;
+    gyro_y_offset = ((float)sum_y / cal_count) / ICM20948_GYRO_LSB_PER_DPS;
+    gyro_z_offset = ((float)sum_z / cal_count) / ICM20948_GYRO_LSB_PER_DPS;
+  }
+  HAL_GPIO_WritePin(led2_GPIO_Port, led2_Pin, GPIO_PIN_RESET);   /* done */
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -199,6 +254,35 @@ int main(void)
       accel_x_g = accel_x_raw / ICM20948_ACCEL_LSB_PER_G;
       accel_y_g = accel_y_raw / ICM20948_ACCEL_LSB_PER_G;
       accel_z_g = accel_z_raw / ICM20948_ACCEL_LSB_PER_G;
+    }
+
+    icm_status = HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_GYRO_XOUT_H,
+                                  I2C_MEMADD_SIZE_8BIT, gyro_bytes, ICM20948_GYRO_BYTES, ICM20948_TIMEOUT_MS);
+    if (icm_status == HAL_OK)
+    {
+      gyro_x_raw = (int16_t)((gyro_bytes[0] << 8) | gyro_bytes[1]);
+      gyro_y_raw = (int16_t)((gyro_bytes[2] << 8) | gyro_bytes[3]);
+      gyro_z_raw = (int16_t)((gyro_bytes[4] << 8) | gyro_bytes[5]);
+
+      gyro_x_dps = gyro_x_raw / ICM20948_GYRO_LSB_PER_DPS - gyro_x_offset;
+      gyro_y_dps = gyro_y_raw / ICM20948_GYRO_LSB_PER_DPS - gyro_y_offset;
+      gyro_z_dps = gyro_z_raw / ICM20948_GYRO_LSB_PER_DPS - gyro_z_offset;
+
+      /* Calibration check: average of the corrected values */
+      gyro_x_sum += gyro_x_dps;
+      gyro_y_sum += gyro_y_dps;
+      gyro_z_sum += gyro_z_dps;
+      check_count++;
+      if (check_count >= GYRO_CHECK_SAMPLES)
+      {
+        gyro_x_avg = gyro_x_sum / check_count;
+        gyro_y_avg = gyro_y_sum / check_count;
+        gyro_z_avg = gyro_z_sum / check_count;
+        gyro_x_sum = 0.0f;
+        gyro_y_sum = 0.0f;
+        gyro_z_sum = 0.0f;
+        check_count = 0;
+      }
     }
     HAL_Delay(ICM20948_READ_PERIOD_MS);   /* 10 reads per second */
   }
