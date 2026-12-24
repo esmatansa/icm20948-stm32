@@ -30,14 +30,13 @@ Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 
 
 ## Wiring
 
-![Wiring: VIN to 3V, GND to GND, SCL to PB8, SDA to PB9](docs/images/wiring.svg)
-
-| ICM-20948 | STM32F407G-DISC1 | Purpose |
-|---|---|---|
-| VIN | 3V | Power |
-| GND | GND | Common ground |
-| SCL | PB8 | I2C1 clock |
-| SDA | PB9 | I2C1 data |
+```
+ICM-20948      STM32F407G-DISC1
+VIN  --------  3V
+GND  --------  GND
+SCL  --------  PB8
+SDA  --------  PB9
+```
 
 - Connect the wires with USB unplugged.
 - The 5V pins are right next to the 3V pins on the Discovery header. Read the label before connecting.
