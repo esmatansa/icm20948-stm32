@@ -2,7 +2,7 @@
 
 Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 over I2C, using the STM32 HAL and no ready-made sensor library. The goal is to go from the first I2C contact to calibrated values and document every step.
 
-**Status:** the accelerometer and gyroscope are read 10 times per second. The gyroscope is calibrated at startup. The accelerometer is not calibrated yet.
+**Status:** the accelerometer and gyroscope are read 10 times per second. The gyroscope is calibrated at startup. The accelerometer uses fixed calibration values measured once with the six-side method.
 
 ## Progress
 
@@ -14,7 +14,7 @@ Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 
 - [x] Read the accelerometer and convert it to g
 - [x] Read the gyroscope and convert it to degrees per second
 - [x] Gyroscope offset calibration
-- [ ] Accelerometer calibration
+- [x] Accelerometer offset and scale calibration
 - [ ] Magnetometer
 
 ## Hardware
@@ -50,6 +50,7 @@ SDA  --------  PB9
 3. Build and start a debug session.
 4. The green LED (PD12) turns on if the sensor is identified. The red LED (PD14) turns on if it is not.
 5. Keep the board still while the orange LED (PD13) is on, about 2 seconds. The gyroscope is being calibrated.
+6. The accelerometer values in `main.c` belong to my sensor. Repeat the [calibration](#accelerometer-calibration) for yours.
 
 ## Results
 
@@ -99,6 +100,44 @@ Average readings with the board still:
 ![Debugger showing the three gyroscope offsets and the averages after calibration](docs/images/gyro-calibration.png)
 
 These offsets belong to one sensor on one day. They change with temperature and from sensor to sensor, so the firmware measures them again at every startup.
+
+### Accelerometer calibration
+
+When the board is still, the accelerometer measures only gravity. The axis that points straight up should read exactly +1 g, and -1 g when it points straight down. Measuring both directions of all three axes gives the error of each axis:
+
+```
+offset = (up + down) / 2
+scale  = (up - down) / 2
+corrected = (measured - offset) / scale
+```
+
+Steps:
+
+1. Hold the sensor still with one axis pointing up or down.
+2. Press the blue button (PA0). The blue LED (PD15) is on while the firmware averages 200 readings.
+3. Repeat for all six sides, in any order. `accel_sides_done` has one bit for each side and reaches 63 at the end. The blue LED then stays on.
+4. Copy the offsets and scales into `main.c`. They are lost at reset otherwise.
+
+If the red LED turns on, the side was not saved. Either the sensor was tilted by more than about 8°, or it could not be read.
+
+| Axis | Up | Down | Offset | Scale |
+|---|---|---|---|---|
+| X | 0.9796 g | -1.0153 g | -0.0178 g | 0.9975 |
+| Y | 0.9722 g | -1.0271 g | -0.0275 g | 0.9997 |
+| Z | 0.9761 g | -1.0429 g | -0.0334 g | 1.0095 |
+
+![Debugger showing the six measured sides with the calculated offsets and scales](docs/images/accel-calibration.png)
+
+To check the result, I restarted the board with the values stored in the code and looked at the total acceleration. It should be 1 g in any position when the board is still.
+
+| Position | Before | After |
+|---|---|---|
+| Chip facing down | 1.04 g | 1.000 g |
+| Chip facing up | 0.98 g | 1.008 g |
+
+![Debugger showing a total acceleration of 1.0001 g after calibration](docs/images/accel-calibration-check.png)
+
+The "after" values are single readings, so they move slightly with sensor noise. I turned the sensor by hand, so small tilt errors are included in the calibration.
 
 ## References
 
