@@ -31,7 +31,16 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define I2C_ADDR_FIRST       0x08U
+#define I2C_ADDR_LAST        0x77U
+#define I2C_SCAN_TRIALS      2U
+#define I2C_SCAN_TIMEOUT_MS  10U
+#define I2C_MAX_FOUND        8U
 
+#define ICM20948_ADDR            (0x69U << 1)   /* 0xD2, form that HAL expects */
+#define ICM20948_REG_WHO_AM_I    0x00U
+#define ICM20948_WHO_AM_I_VALUE  0xEAU
+#define ICM20948_TIMEOUT_MS      100U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -43,7 +52,11 @@
 I2C_HandleTypeDef hi2c1;
 
 /* USER CODE BEGIN PV */
+volatile uint8_t found_addr[I2C_MAX_FOUND];   /* addresses that answered */
+volatile uint8_t found_count = 0;             /* how many answered */
 
+uint8_t who_am_i = 0;                       /* the byte we read */
+HAL_StatusTypeDef icm_status = HAL_ERROR;   /* did the read succeed? */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -84,13 +97,40 @@ int main(void)
 
   /* USER CODE BEGIN SysInit */
 
+
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
+  HAL_Delay(100);   /* sensor needs up to 100 ms after power-up */
 
+  for (uint8_t addr = I2C_ADDR_FIRST; addr <= I2C_ADDR_LAST; addr++)
+  {
+    if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(addr << 1), I2C_SCAN_TRIALS, I2C_SCAN_TIMEOUT_MS) == HAL_OK)
+    {
+      if (found_count < I2C_MAX_FOUND)   /* do not write past the array */
+      {
+        found_addr[found_count] = addr;
+        found_count++;
+      }
+    }
+  }
+
+
+
+  icm_status = HAL_I2C_Mem_Read(&hi2c1, ICM20948_ADDR, ICM20948_REG_WHO_AM_I,
+                                I2C_MEMADD_SIZE_8BIT, &who_am_i, 1, ICM20948_TIMEOUT_MS);
+
+  if (icm_status == HAL_OK  && who_am_i == ICM20948_WHO_AM_I_VALUE)
+  {
+    HAL_GPIO_WritePin(led1_GPIO_Port, led1_Pin, GPIO_PIN_SET);   /* green: found */
+  }
+  else
+  {
+    HAL_GPIO_WritePin(led3_GPIO_Port, led3_Pin, GPIO_PIN_SET);   /* red: problem */
+  }
   /* USER CODE END 2 */
 
   /* Infinite loop */
