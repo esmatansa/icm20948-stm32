@@ -52,7 +52,7 @@
 
 #define ICM20948_REG_ACCEL_XOUT_H  0x2DU
 #define ICM20948_ACCEL_BYTES       6U
-#define ICM20948_READ_PERIOD_MS    100U
+#define ICM20948_READ_PERIOD_MS    10U
 
 #define ICM20948_ACCEL_LSB_PER_G  16384.0f   /* sensitivity at +-2 g */
 
@@ -62,7 +62,7 @@
 
 #define GYRO_CAL_SAMPLES   500U
 #define GYRO_CAL_DELAY_MS  2U
-#define GYRO_CHECK_SAMPLES 50U   /* about 5 s at 10 reads per second */
+#define GYRO_CHECK_SAMPLES 500U   /* about 6 s at 80 reads per second */
 
 #define ACCEL_CAL_SAMPLES    200U
 #define ACCEL_CAL_DELAY_MS   5U
@@ -72,6 +72,9 @@
 #define ACCEL_SIDES_ALL      0x3FU   /* 0011 1111: all six sides measured */
 
 #define RAD_TO_DEG           57.29578f   /* 180 / pi */
+
+#define FILTER_GYRO_WEIGHT   0.98f   /* the accelerometer gets the remaining 0.02 */
+#define FILTER_MAX_DT_S      0.1f    /* after a longer gap, restart from the accelerometer angle */
 
 /* USER CODE END PD */
 
@@ -138,6 +141,11 @@ float accel_total_g = 0.0f;    /* should be 1.0 when still, in any position */
 
 float accel_roll_deg = 0.0f;    /* rotation around the x axis, -180 to +180 */
 float accel_pitch_deg = 0.0f;   /* x axis up or down, -90 to +90 */
+
+float roll_deg = 0.0f;          /* gyroscope and accelerometer combined */
+float pitch_deg = 0.0f;
+float dt_s = 0.0f;              /* measured time between two gyroscope reads */
+uint32_t last_tick_ms = 0;
 
 /* USER CODE END PV */
 
@@ -367,6 +375,24 @@ int main(void)
       gyro_y_dps = gyro_y_raw / ICM20948_GYRO_LSB_PER_DPS - gyro_y_offset;
       gyro_z_dps = gyro_z_raw / ICM20948_GYRO_LSB_PER_DPS - gyro_z_offset;
 
+      uint32_t now_ms = HAL_GetTick();
+      dt_s = (now_ms - last_tick_ms) / 1000.0f;
+      last_tick_ms = now_ms;
+
+      /* Complementary filter. Works with the chip facing up and moderate tilt only. */
+      if (dt_s > FILTER_MAX_DT_S)
+      {
+        roll_deg = accel_roll_deg;
+        pitch_deg = accel_pitch_deg;
+      }
+      else
+      {
+        roll_deg = FILTER_GYRO_WEIGHT * (roll_deg + gyro_x_dps * dt_s)
+                 + (1.0f - FILTER_GYRO_WEIGHT) * accel_roll_deg;
+        pitch_deg = FILTER_GYRO_WEIGHT * (pitch_deg + gyro_y_dps * dt_s)
+                  + (1.0f - FILTER_GYRO_WEIGHT) * accel_pitch_deg;
+      }
+
       /* Calibration check: average of the corrected values */
       gyro_x_sum += gyro_x_dps;
       gyro_y_sum += gyro_y_dps;
@@ -383,7 +409,7 @@ int main(void)
         check_count = 0;
       }
     }
-    HAL_Delay(ICM20948_READ_PERIOD_MS);   /* 10 reads per second */
+    HAL_Delay(ICM20948_READ_PERIOD_MS);   /* about 80 reads per second with the I2C time */
   }
   /* USER CODE END 3 */
 }
