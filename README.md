@@ -2,7 +2,7 @@
 
 Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 over I2C, using the STM32 HAL and no ready-made sensor library. The goal is to go from the first I2C contact to calibrated values and document every step.
 
-**Status:** the accelerometer and gyroscope are read 10 times per second. The gyroscope is calibrated at startup. The accelerometer uses fixed calibration values measured once with the six-side method.
+**Status:** the accelerometer and gyroscope are read about 80 times per second. The gyroscope is calibrated at startup. The accelerometer uses fixed calibration values measured once with the six-side method. Both sensors are combined into roll and pitch angles, for now only with the chip facing up.
 
 ## Progress
 
@@ -15,6 +15,8 @@ Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 
 - [x] Read the gyroscope and convert it to degrees per second
 - [x] Gyroscope offset calibration
 - [x] Accelerometer offset and scale calibration
+- [x] Roll and pitch with a complementary filter, chip facing up
+- [ ] Roll and pitch in every position
 - [ ] Magnetometer
 
 ## Hardware
@@ -138,6 +140,35 @@ To check the result, I restarted the board with the values stored in the code an
 ![Debugger showing a total acceleration of 1.0001 g after calibration](docs/images/accel-calibration-check.png)
 
 The "after" values are single readings, so they move slightly with sensor noise. I turned the sensor by hand, so small tilt errors are included in the calibration.
+
+### Roll and pitch
+
+When the board is still, the direction of gravity gives the tilt:
+
+```c
+accel_roll_deg  = atan2f(accel_y_g, accel_z_g) * RAD_TO_DEG;
+accel_pitch_deg = atan2f(-accel_x_g, sqrtf(accel_y_g * accel_y_g + accel_z_g * accel_z_g)) * RAD_TO_DEG;
+```
+
+This angle does not drift, but every movement of the board disturbs it. The gyroscope is the opposite: it reacts well to movement, but its small remaining error adds up over time. A complementary filter combines them:
+
+```
+angle = 0.98 * (angle + gyro * dt) + 0.02 * accel_angle
+```
+
+`dt` is measured with `HAL_GetTick()` and is about 12 ms.
+
+| Test | Accelerometer only | Filter |
+|---|---|---|
+| Held at about 46° roll | 45.98° | 46.50° |
+| Same position, pitch | 10.90° | 11.65° |
+| Slid quickly on the table without tilting | roll jumped to about 20° | about 0° to 2° |
+
+![Debugger showing accelerometer and filtered roll and pitch while the board is tilted](docs/images/roll-pitch-filter.png)
+
+The values of the sliding test were read from the debugger by eye, so they are approximate.
+
+Known limit: the filter works only with the chip facing up and moderate tilt. When the board is upside down, roll jumps between +180° and -180° and the gyroscope's pitch direction is reversed.
 
 ## References
 
