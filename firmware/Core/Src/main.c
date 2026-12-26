@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <math.h>   /* fabsf, sqrtf, atan2f */
+#include <math.h>   /* fabsf, sqrtf, atan2f, sinf, cosf, tanf */
 
 /* USER CODE END Includes */
 
@@ -75,6 +75,7 @@
 
 #define FILTER_GYRO_WEIGHT   0.98f   /* the accelerometer gets the remaining 0.02 */
 #define FILTER_MAX_DT_S      0.1f    /* after a longer gap, restart from the accelerometer angle */
+#define FILTER_MAX_PITCH_DEG 80.0f   /* closer to 90, tan() grows without limit */
 
 /* USER CODE END PD */
 
@@ -159,6 +160,20 @@ static void MX_I2C1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* Brings an angle back into the -180 to +180 range */
+static float wrap_180(float angle_deg)
+{
+  if (angle_deg > 180.0f)
+  {
+    angle_deg -= 360.0f;
+  }
+  else if (angle_deg < -180.0f)
+  {
+    angle_deg += 360.0f;
+  }
+  return angle_deg;
+}
+
 /* Measures the side that faces up now. After six sides, computes offset and scale. */
 static void accel_measure_side(void)
 {
@@ -379,7 +394,7 @@ int main(void)
       dt_s = (now_ms - last_tick_ms) / 1000.0f;
       last_tick_ms = now_ms;
 
-      /* Complementary filter. Works with the chip facing up and moderate tilt only. */
+      /* Complementary filter. Roll is not defined when the x axis points straight up or down. */
       if (dt_s > FILTER_MAX_DT_S)
       {
         roll_deg = accel_roll_deg;
@@ -387,10 +402,21 @@ int main(void)
       }
       else
       {
-        roll_deg = FILTER_GYRO_WEIGHT * (roll_deg + gyro_x_dps * dt_s)
-                 + (1.0f - FILTER_GYRO_WEIGHT) * accel_roll_deg;
-        pitch_deg = FILTER_GYRO_WEIGHT * (pitch_deg + gyro_y_dps * dt_s)
-                  + (1.0f - FILTER_GYRO_WEIGHT) * accel_pitch_deg;
+        /* The gyroscope axes turn with the sensor: convert to roll and pitch rates */
+        float roll_sin = sinf(roll_deg / RAD_TO_DEG);
+        float roll_cos = cosf(roll_deg / RAD_TO_DEG);
+        float pitch_rate_dps = gyro_y_dps * roll_cos - gyro_z_dps * roll_sin;
+        float roll_rate_dps = gyro_x_dps;
+        if (fabsf(pitch_deg) < FILTER_MAX_PITCH_DEG)
+        {
+          roll_rate_dps += (gyro_y_dps * roll_sin + gyro_z_dps * roll_cos) * tanf(pitch_deg / RAD_TO_DEG);
+        }
+
+        /* Gyroscope step, then a small correction towards the accelerometer by the short way */
+        roll_deg = wrap_180(roll_deg + roll_rate_dps * dt_s);
+        roll_deg = wrap_180(roll_deg + (1.0f - FILTER_GYRO_WEIGHT) * wrap_180(accel_roll_deg - roll_deg));
+        pitch_deg += pitch_rate_dps * dt_s;
+        pitch_deg += (1.0f - FILTER_GYRO_WEIGHT) * (accel_pitch_deg - pitch_deg);
       }
 
       /* Calibration check: average of the corrected values */
