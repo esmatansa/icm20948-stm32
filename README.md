@@ -1,8 +1,8 @@
 # ICM-20948 with STM32
 
-Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 over I2C, using the STM32 HAL and no ready-made sensor library. The goal is to go from the first I2C contact to calibrated values and document every step.
+Reading the accelerometer and gyroscope of a 9-axis IMU with an STM32F407 over I2C, using the STM32 HAL and no ready-made sensor library. The goal is to go from the first I2C contact to calibrated values and document every step.
 
-**Status:** the accelerometer and gyroscope are read about 80 times per second. The gyroscope is calibrated at startup. The accelerometer uses fixed calibration values measured once with the six-side method. Both sensors are combined into roll and pitch angles.
+**Status:** the accelerometer and gyroscope are read about 80 times per second. The gyroscope is calibrated at startup. The accelerometer uses fixed calibration values measured once with the six-side method. Both sensors are combined into roll and pitch angles. The sensor code is a separate driver.
 
 ## Progress
 
@@ -17,7 +17,9 @@ Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 
 - [x] Accelerometer offset and scale calibration
 - [x] Roll and pitch with a complementary filter
 - [x] Correct angles on its side and upside down
-- [ ] Magnetometer
+- [x] Separate driver: `icm20948.h` and `icm20948.c`
+
+Next version: recover by itself after a broken connection, wider measurement ranges, magnetometer.
 
 ## Hardware
 
@@ -54,11 +56,49 @@ SDA  --------  PB9
 5. Keep the board still while the orange LED (PD13) is on, about 2 seconds. The gyroscope is being calibrated.
 6. The accelerometer values in `main.c` belong to my sensor. Repeat the [calibration](#accelerometer-calibration) for yours.
 
+## Using the driver
+
+Copy [`icm20948.h`](firmware/Core/Inc/icm20948.h) and [`icm20948.c`](firmware/Core/Src/icm20948.c) into an STM32F4 HAL project with I2C enabled:
+
+```c
+#include "icm20948.h"
+
+ICM20948_t imu;
+
+/* once, after MX_I2C1_Init() */
+if (ICM20948_Init(&imu, &hi2c1, ICM20948_ADDR_ADR_OPEN) == HAL_OK)
+{
+  ICM20948_CalibrateGyro(&imu);   /* keep the sensor still, about 2 seconds */
+}
+
+/* in the main loop, about every 10 ms */
+if (ICM20948_Read(&imu) == HAL_OK)
+{
+  ICM20948_UpdateAngles(&imu);
+}
+```
+
+| Value | Unit | Meaning |
+|---|---|---|
+| `imu.roll_deg`, `imu.pitch_deg` | degrees | Filtered angles |
+| `imu.gyro_dps` | degrees per second | Rotation speed on x, y and z |
+| `imu.accel_g` | g | Acceleration on x, y and z, including gravity |
+
+Set `imu.accel_offset` and `imu.accel_scale` after `ICM20948_Init` to use your own accelerometer calibration, as in `main.c`.
+
+Limits of this version:
+
+- If the connection breaks while running, `ICM20948_Read` returns an error, but the driver does not restart the sensor.
+- The ranges are fixed at ±2 g and ±250 dps. Faster movement is cut off at these values.
+- The gyroscope calibration does not notice if the sensor is moving.
+
 ## Results
+
+Some screenshots and variable names below are from earlier versions, before the code was moved into the driver.
 
 ### Finding the sensor
 
-At startup the firmware tries every address from `0x08` to `0x77`, then reads the `WHO_AM_I` register.
+The first version tried every address from `0x08` to `0x77`, then read the `WHO_AM_I` register. The scan is no longer in the code. The driver still checks `WHO_AM_I`.
 
 ![Debugger showing one device at address 105, status HAL_OK, WHO_AM_I 234](docs/images/who-am-i-result.png)
 
@@ -88,7 +128,7 @@ An axis reads +1 g when its arrow points up, 0 when it is horizontal and -1 g wh
 A gyroscope should read 0 when the board is not moving, but it shows a small constant error, the offset. At startup the firmware averages 500 readings while the board is still and subtracts that average from every later reading:
 
 ```c
-gyro_y_dps = gyro_y_raw / ICM20948_GYRO_LSB_PER_DPS - gyro_y_offset;
+imu->gyro_dps.y = raw[1] / GYRO_LSB_PER_DPS - imu->gyro_offset.y;
 ```
 
 Average readings with the board still:
@@ -117,8 +157,8 @@ Steps:
 
 1. Hold the sensor still with one axis pointing up or down.
 2. Press the blue button (PA0). The blue LED (PD15) is on while the firmware averages 200 readings.
-3. Repeat for all six sides, in any order. `accel_sides_done` has one bit for each side and reaches 63 at the end. The blue LED then stays on.
-4. Copy the offsets and scales into `main.c`. They are lost at reset otherwise.
+3. Repeat for all six sides, in any order. `accel_cal.sides_done` has one bit for each side and reaches 63 at the end. The blue LED then stays on.
+4. Copy `imu.accel_offset` and `imu.accel_scale` into `ACCEL_OFFSET_G` and `ACCEL_SCALE` in `main.c`. They are lost at reset otherwise.
 
 If the red LED turns on, the side was not saved. Either the sensor was tilted by more than about 8°, or it could not be read.
 
@@ -146,8 +186,8 @@ The "after" values are single readings, so they move slightly with sensor noise.
 When the board is still, the direction of gravity gives the tilt:
 
 ```c
-accel_roll_deg  = atan2f(accel_y_g, accel_z_g) * RAD_TO_DEG;
-accel_pitch_deg = atan2f(-accel_x_g, sqrtf(accel_y_g * accel_y_g + accel_z_g * accel_z_g)) * RAD_TO_DEG;
+accel_roll_deg  = atan2f(y, z) * RAD_TO_DEG;
+accel_pitch_deg = atan2f(-x, sqrtf(y * y + z * z)) * RAD_TO_DEG;
 ```
 
 This angle does not drift, but every movement of the board disturbs it. The gyroscope is the opposite: it reacts well to movement, but its small remaining error adds up over time. A complementary filter combines them:
