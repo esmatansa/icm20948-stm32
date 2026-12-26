@@ -2,7 +2,7 @@
 
 Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 over I2C, using the STM32 HAL and no ready-made sensor library. The goal is to go from the first I2C contact to calibrated values and document every step.
 
-**Status:** the accelerometer and gyroscope are read about 80 times per second. The gyroscope is calibrated at startup. The accelerometer uses fixed calibration values measured once with the six-side method. Both sensors are combined into roll and pitch angles, for now only with the chip facing up.
+**Status:** the accelerometer and gyroscope are read about 80 times per second. The gyroscope is calibrated at startup. The accelerometer uses fixed calibration values measured once with the six-side method. Both sensors are combined into roll and pitch angles.
 
 ## Progress
 
@@ -15,8 +15,8 @@ Reading a 9-axis IMU (accelerometer, gyroscope, magnetometer) with an STM32F407 
 - [x] Read the gyroscope and convert it to degrees per second
 - [x] Gyroscope offset calibration
 - [x] Accelerometer offset and scale calibration
-- [x] Roll and pitch with a complementary filter, chip facing up
-- [ ] Roll and pitch in every position
+- [x] Roll and pitch with a complementary filter
+- [x] Correct angles on its side and upside down
 - [ ] Magnetometer
 
 ## Hardware
@@ -158,17 +158,27 @@ angle = 0.98 * (angle + gyro * dt) + 0.02 * accel_angle
 
 `dt` is measured with `HAL_GetTick()` and is about 12 ms.
 
+Two details keep the angles correct when the sensor is on its side or upside down:
+
+- The gyroscope axes turn with the sensor, so its readings are converted to roll and pitch rates with the current roll angle. On its side, for example, a pitch movement appears on the gyroscope's z axis instead of y.
+- +179° and -179° are only 2° apart. The filter always corrects roll by the short way instead of averaging the two numbers.
+
 | Test | Accelerometer only | Filter |
 |---|---|---|
 | Held at about 46° roll | 45.98° | 46.50° |
 | Same position, pitch | 10.90° | 11.65° |
+| On its side, roll | -90.83° | -90.44° |
+| Upside down, roll | -179.79° | 179.85° (0.36° apart) |
+| Upside down, pitch | 26.96° | 27.41° |
 | Slid quickly on the table without tilting | roll jumped to about 20° | about 0° to 2° |
 
 ![Debugger showing accelerometer and filtered roll and pitch while the board is tilted](docs/images/roll-pitch-filter.png)
 
+![Debugger showing accelerometer roll at -179.79 and filtered roll at 179.85 degrees while the board is upside down](docs/images/roll-pitch-upside-down.png)
+
 The values of the sliding test were read from the debugger by eye, so they are approximate.
 
-Known limit: the filter works only with the chip facing up and moderate tilt. When the board is upside down, roll jumps between +180° and -180° and the gyroscope's pitch direction is reversed.
+Known limit: when the x axis points straight up or down (pitch near ±90°), roll is not defined. This comes from describing the position with roll and pitch angles, not from the sensor.
 
 ## References
 
