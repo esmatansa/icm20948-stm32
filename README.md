@@ -94,13 +94,30 @@ Limits of this version:
 
 ## Results
 
-Some screenshots and variable names below are from earlier versions, before the code was moved into the driver.
+### Variable names in the screenshots
+
+The screenshots below are from before the code was moved into the driver. The measurements are still valid, only the names changed:
+
+| In the screenshots | In the driver |
+|---|---|
+| `accel_x_g` | `imu.accel_g.x` |
+| `gyro_x_dps` | `imu.gyro_dps.x` |
+| `gyro_x_offset` | `imu.gyro_offset.x` |
+| `accel_x_offset`, `accel_x_scale` | `imu.accel_offset.x`, `imu.accel_scale.x` |
+| `accel_side_g`, `accel_sides_done` | `accel_cal.side_g`, `accel_cal.sides_done` |
+| `roll_deg`, `accel_roll_deg` | `imu.roll_deg`, `imu.accel_roll_deg` |
+| `dt_s` | `imu.dt_s` |
+| `found_count`, `found_addr`, `who_am_i`, `accel_x_raw`, `cal_count`, `gyro_x_avg`, `accel_total_g` | Not available, used only during development |
+
+The y, z and pitch variables follow the same pattern.
 
 ### Finding the sensor
 
 The first version tried every address from `0x08` to `0x77`, then read the `WHO_AM_I` register. The scan is no longer in the code. The driver still checks `WHO_AM_I`.
 
 ![Debugger showing one device at address 105, status HAL_OK, WHO_AM_I 234](docs/images/who-am-i-result.png)
+
+*Older variable names, see [the table](#variable-names-in-the-screenshots).*
 
 | Variable | Value | Meaning |
 |---|---|---|
@@ -114,6 +131,8 @@ The first version tried every address from `0x08` to `0x77`, then read the `WHO_
 The sensor starts in sleep mode, so the firmware clears the `SLEEP` bit in `PWR_MGMT_1` first. It then reads six bytes starting at `ACCEL_XOUT_H` and combines them into three signed 16-bit values. At the default range of ±2 g, 16384 counts equal 1 g.
 
 ![Debugger showing raw and converted acceleration on three axes](docs/images/accel-result.png)
+
+*Older variable names, see [the table](#variable-names-in-the-screenshots).*
 
 | Axis | Raw | In g | Meaning |
 |---|---|---|---|
@@ -140,6 +159,8 @@ Average readings with the board still:
 | Z | 0.40 dps | 0.02 dps |
 
 ![Debugger showing the three gyroscope offsets and the averages after calibration](docs/images/gyro-calibration.png)
+
+*Older variable names, see [the table](#variable-names-in-the-screenshots).*
 
 These offsets belong to one sensor on one day. They change with temperature and from sensor to sensor, so the firmware measures them again at every startup.
 
@@ -170,6 +191,8 @@ If the red LED turns on, the side was not saved. Either the sensor was tilted by
 
 ![Debugger showing the six measured sides with the calculated offsets and scales](docs/images/accel-calibration.png)
 
+*Older variable names, see [the table](#variable-names-in-the-screenshots).*
+
 To check the result, I restarted the board with the values stored in the code and looked at the total acceleration. It should be 1 g in any position when the board is still.
 
 | Position | Before | After |
@@ -178,6 +201,8 @@ To check the result, I restarted the board with the values stored in the code an
 | Chip facing up | 0.98 g | 1.008 g |
 
 ![Debugger showing a total acceleration of 1.0001 g after calibration](docs/images/accel-calibration-check.png)
+
+*Older variable names, see [the table](#variable-names-in-the-screenshots).*
 
 The "after" values are single readings, so they move slightly with sensor noise. I turned the sensor by hand, so small tilt errors are included in the calibration.
 
@@ -214,7 +239,11 @@ Two details keep the angles correct when the sensor is on its side or upside dow
 
 ![Debugger showing accelerometer and filtered roll and pitch while the board is tilted](docs/images/roll-pitch-filter.png)
 
+*Older variable names, see [the table](#variable-names-in-the-screenshots).*
+
 ![Debugger showing accelerometer roll at -179.79 and filtered roll at 179.85 degrees while the board is upside down](docs/images/roll-pitch-upside-down.png)
+
+*Older variable names, see [the table](#variable-names-in-the-screenshots).*
 
 The values of the sliding test were read from the debugger by eye, so they are approximate.
 
